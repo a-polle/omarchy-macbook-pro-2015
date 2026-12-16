@@ -1,0 +1,24 @@
+#!/usr/bin/bash
+# Keep the Retina display settings for normal idle launches.
+stock=/usr/lib/omarchy-screensaver/omarchy-screensaver
+# These effects redrew the largest areas on the Retina panel. Explicit
+# previews, custom effect lists and command line options remain available.
+heavy=matrix,beams,orbittingvolley,thunderstorm,overflow,laseretch,synthgrid,sweep,binarypath,scattered,fireworks
+for option in "$@"; do
+    case "$option" in force|--force) ;; *) exec "$stock" "$@" ;; esac
+done
+if (( $# == 0 )) && [[ -e ~/.local/state/omarchy/toggles/screensaver-off ]]; then exit 0; fi
+
+# Keep native resolution and the 120 Hz simulation, presenting at 30 Hz.
+# Use the package directly if it has changed since this build was tested.
+renderer=$stock
+paced=$HOME/.local/lib/mbp15-screensaver-1.3.1/omarchy-screensaver
+if [[ -x $paced && ${MBP_SAVER_STOCK:-0} != 1 ]]; then
+    package_hash=$(sha256sum -- "$stock" 2>/dev/null)
+    if [[ ${package_hash%% *} == 29ab8505e92184bf7f142d68606ac9b0a358fd77bfaed511225642e48492a54b ]]; then
+        renderer=$paced
+    fi
+fi
+
+# Omarchy stops the screensaver by its package path when input resumes.
+exec -a "$stock" "$renderer" "$@" --exclude-effects "$heavy"

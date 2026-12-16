@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Cycle the power mode: power-saver -> balanced -> performance -> power-saver.
+# Click handler for the power widget. `mbp-power auto` returns to AC/battery switching.
+set -euo pipefail
+mode=$(pkexec /usr/local/sbin/mbp15-power-mode "${1:-toggle}")
+case "$mode" in
+  power-saver) label="Power Saver (15W/25W bursts)"; icon="power-profile-power-saver-symbolic" ;;
+  balanced)    label="Balanced (20W/25W)";   icon="power-profile-balanced-symbolic" ;;
+  *)           label="Performance (25W/30W)"; icon="power-profile-performance-symbolic" ;;
+esac
+command -v notify-send >/dev/null 2>&1 && notify-send -a "Power Mode" -i "$icon" -t 2500 "Power mode: $label" || true
+echo "$mode"

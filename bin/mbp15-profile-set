@@ -1,0 +1,7 @@
+#!/bin/bash
+# Usage: mbp15-profile-set <battery|ac> <power-saver|balanced|performance|auto>
+# The first argument is ignored: mbp-power's "auto" already follows the charger.
+mode=${2:-}
+[ "$mode" = power-saver ] && mode=saver
+case "$mode" in saver|balanced|performance|auto) ;; *) echo "unknown profile: ${2:-}" >&2; exit 2 ;; esac
+exec pkexec /usr/local/sbin/mbp-power "$mode"

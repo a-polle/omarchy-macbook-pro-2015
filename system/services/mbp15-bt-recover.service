@@ -1,0 +1,14 @@
+[Unit]
+Description=Recover a missing built-in MacBook Bluetooth controller in the background
+After=bluetooth.service
+Wants=bluetooth.service
+
+[Service]
+# Unblock multi-user.target as soon as the recovery program starts.
+Type=exec
+ExecStart=/usr/local/sbin/mbp15-bt-recover
+RuntimeMaxSec=35s
+TimeoutStopSec=6s
+
+[Install]
+WantedBy=multi-user.target

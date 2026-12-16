@@ -1,0 +1,14 @@
+[Unit]
+Description=Power down the unused Radeon after both MacBook graphics drivers initialize
+After=local-fs.target systemd-modules-load.service systemd-udev-trigger.service
+Before=display-manager.service graphical.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/macbook-select-gpu.sh --apply-at-boot
+RemainAfterExit=yes
+TimeoutStartSec=15s
+SyslogIdentifier=macbook-select-gpu
+
+[Install]
+WantedBy=graphical.target

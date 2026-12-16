@@ -1,0 +1,48 @@
+#!/usr/bin/bash
+# Recover the built-in Broadcom controller only if BlueZ cannot see one.
+# Give a slow controller the same grace period it had before.
+set -eu
+PATH=/usr/bin
+
+present() {
+  local result
+  result=$(timeout 2 bluetoothctl list 2>/dev/null) || return 1
+  [[ $result == Controller\ * || $result == *$'\nController '* ]]
+}
+
+wait_for_controller() {
+  local deadline=$((SECONDS + 8))
+  while ! present; do
+    if (( SECONDS >= deadline )); then return 1; fi
+    sleep 1
+  done
+}
+
+[[ $(</sys/class/dmi/id/product_name) == MacBookPro11,5 ]] || exit 0
+if wait_for_controller; then exit 0; fi
+# Never cycle USB because the Bluetooth daemon is stopped or restarting.
+if ! systemctl is-active --quiet bluetooth.service; then
+  echo 'Bluetooth daemon unavailable. Leaving the controller alone.' >&2
+  exit 1
+fi
+for path in /sys/bus/usb/devices/*; do
+  n=${path##*/}
+  [[ $n =~ ^[0-9]+-[0-9]+$ && -r $path/idVendor && -r $path/idProduct ]] || continue
+  [[ $(<"$path/idVendor") == 05ac && $(<"$path/idProduct") == 8290 ]] || continue
+  bus=${n%%-*}
+  port=/sys/bus/usb/devices/$bus-0:1.0/usb$bus-port${n#*-}/disable
+  [[ -w $port && $(<"$port") == 0 ]] || continue
+  if present; then exit 0; fi
+  echo 'Apple Bluetooth controller missing. Cycling its internal USB port once.'
+  restore() { printf '0\n' > "$port"; }
+  trap restore EXIT
+  trap 'exit 1' TERM INT HUP
+  printf '1\n' > "$port"
+  sleep 3
+  restore
+  trap - EXIT TERM INT HUP
+  if wait_for_controller; then echo 'Apple Bluetooth recovered.'; exit 0; fi
+  break
+done
+echo 'Apple Bluetooth controller remains unavailable.' >&2
+exit 1

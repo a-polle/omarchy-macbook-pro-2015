@@ -1,0 +1,13 @@
+[Unit]
+Description=MacBook Pro power profiles (automatic Balanced on AC and Saver on battery)
+# TLP runs after multi-user.target. Ordering this unit after it creates a cycle.
+After=thermald.service macbook-select-gpu.service suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+Wants=thermald.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/mbp-power
+TimeoutStartSec=12s
+
+[Install]
+WantedBy=multi-user.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target

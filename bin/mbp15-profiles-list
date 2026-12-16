@@ -1,0 +1,11 @@
+#!/usr/bin/bash
+# The profile menu highlights the saved choice. The bar shows its effective mode.
+set -u
+active=auto
+if [[ -r /etc/mbp-power.mode ]]; then active=$(</etc/mbp-power.mode); fi
+for mode in saver balanced performance auto; do
+  mark=0
+  if [[ $mode == "$active" ]]; then mark=1; fi
+  if [[ $mode == saver ]]; then mode=power-saver; fi
+  printf '%s\t%s\n' "$mode" "$mark"
+done

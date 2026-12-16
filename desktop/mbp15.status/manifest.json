@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "mbp15.status",
+  "name": "MacBook Pro status",
+  "version": "1.0.0",
+  "author": "Alexander Polle",
+  "description": "Power mode (click cycles), fan and temperature, CPU clock and usage, RAM",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": { "displayName": "MacBook Pro status", "description": "Power mode, fan and temperature, CPU, RAM", "category": "System", "allowMultiple": false, "defaultSection": "right" }
+}

@@ -1,0 +1,42 @@
+#!/usr/bin/bash
+# Compatibility commands for Super+F4 and the power widget.
+set -eu
+helper=/usr/local/sbin/mbp-power
+get_mode() {
+  local status mode
+  status=$("$helper" status)
+  mode=${status#*effective=}
+  mode=${mode%% *}
+  case "$mode" in
+    saver) echo power-saver ;;
+    balanced|performance) echo "$mode" ;;
+    *) return 1 ;;
+  esac
+}
+
+apply_mode() {
+  local selected
+  case "$1" in
+    performance|perf) selected=performance ;;
+    balanced|bal) selected=balanced ;;
+    power-saver|saver|powersave) selected=saver ;;
+    auto) selected=auto ;;
+    *) echo 'Expected performance, balanced, power-saver or auto.' >&2; exit 2 ;;
+  esac
+  "$helper" "$selected" >/dev/null
+  get_mode
+}
+
+case "${1:-status}" in
+  status) get_mode ;;
+  set) apply_mode "${2:-}" ;;
+  auto) apply_mode auto ;;
+  toggle)
+    current=$(get_mode)
+    case "$current" in
+      power-saver) apply_mode balanced ;;
+      balanced) apply_mode performance ;;
+      performance) apply_mode saver ;;
+    esac ;;
+  *) echo 'Usage: mbp15-power-mode {status|set MODE|toggle|auto}' >&2; exit 2 ;;
+esac

@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "mbp15.input",
+  "name": "Input method cache",
+  "version": "1.0.0",
+  "author": "Alexander Polle",
+  "description": "Native Fcitx reader with fallback for multiple layouts.",
+  "kinds": ["service"],
+  "keepLoaded": true,
+  "entryPoints": { "service": "Service.qml" }
+}

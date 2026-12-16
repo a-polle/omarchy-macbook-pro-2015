@@ -1,0 +1,127 @@
+#!/usr/bin/bash
+# MacBookPro11,5 power profiles. Haswell uses intel_cpufreq in passive mode.
+# Saver keeps short 25 W bursts so the panel can animate under CPU load.
+set -eu
+PATH=/usr/bin
+mode_file=/etc/mbp-power.mode
+run_file=/run/mbp15-power-mode
+charger=/sys/class/power_supply/ADP1/online
+rapl=/sys/class/powercap/intel-rapl:0
+cpu=/sys/devices/system/cpu
+turbo=$cpu/intel_pstate/no_turbo
+writeback=/proc/sys/vm/dirty_writeback_centisecs
+pl1=$rapl/constraint_0_power_limit_uw
+pl2=$rapl/constraint_1_power_limit_uw
+freq=$cpu/cpu0/cpufreq
+
+fail() { printf 'mbp-power: %s\n' "$*" >&2; exit 1; }
+usage() { printf 'Usage: mbp-power [--plan [MODE]|status|auto|balanced|performance|saver]\n' >&2; exit 2; }
+action=apply
+case ${1:-} in
+  --plan) action=plan; shift ;;
+  status) action=status; shift; (( $# == 0 )) || usage ;;
+esac
+(( $# <= 1 )) || usage
+case ${1:-} in auto|performance|balanced|saver|'') ;; *) usage ;; esac
+[[ $(</sys/class/dmi/id/product_name) == MacBookPro11,5 ]] || fail 'Unexpected hardware.'
+if [[ $action == apply ]]; then
+  (( EUID == 0 )) || fail 'Root access is needed to set a profile.'
+  exec 9>/run/mbp-power.lock
+  flock -w 3 9 || fail 'Another profile change is still running.'
+fi
+
+stored=auto
+if [[ -r $mode_file ]]; then stored=$(<"$mode_file"); fi
+selected=${1:-$stored}
+case "$selected" in
+  auto)
+    effective=saver
+    if [[ -r $charger && $(<"$charger") == 1 ]]; then effective=balanced; fi ;;
+  performance|balanced|saver) effective=$selected ;;
+  *) fail 'Unknown saved profile.' ;;
+esac
+
+case "$effective" in
+  performance) sustained=25000000; burst=30000000; bias=0;  wb=1500 ;;
+  balanced)    sustained=20000000; burst=25000000; bias=6;  wb=2000 ;;
+  saver)       sustained=15000000; burst=25000000; bias=15; wb=3000 ;;
+esac
+
+gpu=
+for card in /sys/class/drm/card[0-9]*; do
+  [[ ${card##*/} =~ ^card[0-9]+$ && -r $card/gt_RP0_freq_mhz ]] || continue
+  if [[ $(<"$card/device/vendor") == 0x8086 && $(<"$card/device/device") == 0x0d26 ]]; then
+    gpu=$card
+    break
+  fi
+done
+[[ -n $gpu ]] || fail 'Intel Iris Pro is unavailable.'
+cap=$(<"$gpu/gt_RP0_freq_mhz")
+[[ $cap =~ ^[0-9]+$ && $cap -le 1300 && $cap -ge 1000 ]] || fail 'Unexpected Intel frequency range.'
+if [[ $effective == saver ]]; then cap=1000; fi
+
+if [[ $action == plan ]]; then
+  printf 'mode=%s effective=%s PL1=%sW PL2=%sW turbo=on gov=schedutil gpumax=%sMHz wb=%s\n' \
+    "$selected" "$effective" "$((sustained/1000000))" "$((burst/1000000))" "$cap" "$wb"
+  exit 0
+fi
+
+# Skip redundant sysfs writes. A failed write must be visible to systemd.
+put() {
+  local path=$1 value=$2
+  if [[ $(<"$path") != "$value" ]]; then
+    printf '%s\n' "$value" > "$path" || fail "Cannot set $path."
+  fi
+}
+
+# The kernel rounds the sustained time window to its nearest supported value.
+if [[ $action == apply ]]; then
+  [[ $(<"$rapl/constraint_0_name") == long_term && $(<"$rapl/constraint_1_name") == short_term ]] || fail 'Unknown power limit layout.'
+  [[ $(<"$freq/scaling_driver") == intel_cpufreq ]] || fail 'Unexpected CPU frequency driver.'
+  for dir in "$cpu"/cpu[0-9]*/cpufreq; do
+    [[ " $(<"$dir/scaling_available_governors") " == *" schedutil "* ]] || fail "No schedutil on $dir."
+  done
+  window=$(<"$rapl/constraint_0_time_window_us")
+  if (( window < 7900000 || window > 8100000 )); then put "$rapl/constraint_0_time_window_us" 8000000; fi
+  put "$pl1" "$sustained"
+  put "$pl2" "$burst"
+  [[ $(<"$pl1") == "$sustained" && $(<"$pl2") == "$burst" ]] || fail 'Power limit readback failed.'
+  put "$turbo" 0
+  if [[ -w $cpu/intel_pstate/max_perf_pct ]]; then put "$cpu/intel_pstate/max_perf_pct" 100; fi
+  for dir in "$cpu"/cpu[0-9]*/cpufreq; do
+    put "$dir/scaling_governor" schedutil
+    put "$dir/scaling_max_freq" "$(<"$dir/cpuinfo_max_freq")"
+  done
+  for f in "$cpu"/cpu[0-9]*/power/energy_perf_bias; do
+    if [[ -w $f ]]; then put "$f" "$bias"; fi
+  done
+  # Raise the ceiling before increasing boost, lower boost before the ceiling.
+  if (( cap > $(<"$gpu/gt_max_freq_mhz") )); then put "$gpu/gt_max_freq_mhz" "$cap"; fi
+  put "$gpu/gt_boost_freq_mhz" "$cap"
+  put "$gpu/gt_max_freq_mhz" "$cap"
+  put "$writeback" "$wb"
+  [[ $(<"$gpu/gt_max_freq_mhz") == "$cap" && $(<"$gpu/gt_boost_freq_mhz") == "$cap" ]] || fail 'GPU limit readback failed.'
+  [[ $(<"$turbo") == 0 && $(<"$writeback") == "$wb" ]] || fail 'CPU or writeback readback failed.'
+  for dir in "$cpu"/cpu[0-9]*/cpufreq; do
+    [[ $(<"$dir/scaling_governor") == schedutil ]] || fail "Governor did not stick on $dir."
+  done
+
+  save() {
+    local path=$1 value=$2 tmp
+    if [[ -f $path && $(<"$path") == "$value" ]]; then return; fi
+    tmp=$(mktemp "${path}.XXXXXX")
+    printf '%s\n' "$value" > "$tmp"
+    chmod 644 "$tmp"
+    mv -T "$tmp" "$path"
+  }
+  if (( $# )); then save "$mode_file" "$selected"; fi
+  label=$effective
+  if [[ $label == saver ]]; then label=power-saver; fi
+  save "$run_file" "$label"
+fi
+
+nt=off
+if [[ $(<"$turbo") == 0 ]]; then nt=on; fi
+printf 'mode=%s effective=%s PL1=%sW PL2=%sW turbo=%s gov=%s cpumax=%sMHz gpumax=%sMHz wb=%s\n' \
+  "$selected" "$effective" "$(( $(<"$pl1") / 1000000 ))" "$(( $(<"$pl2") / 1000000 ))" "$nt" \
+  "$(<"$freq/scaling_governor")" "$(( $(<"$freq/scaling_max_freq") / 1000 ))" "$(<"$gpu/gt_max_freq_mhz")" "$(<"$writeback")"
